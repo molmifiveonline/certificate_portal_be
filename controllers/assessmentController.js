@@ -254,6 +254,30 @@ exports.updateAssessment = async (req, res) => {
       });
     }
 
+    const existingAssessment = await AssessmentDao.getById(id);
+    if (!existingAssessment) {
+      return res.status(404).json({
+        success: false,
+        message: "Assessment not found",
+      });
+    }
+
+    const isChangingCourse =
+      String(course_id) !== String(existingAssessment.course_id);
+    const isChangingType =
+      String(type_of_test) !== String(existingAssessment.type_of_test);
+
+    if (
+      existingAssessment.submission_count > 0 &&
+      (isChangingCourse || isChangingType)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Cannot change the course or assessment type because candidates have already submitted this assessment. Please create a new assessment instead.",
+      });
+    }
+
     if (questions_choice === "auto") {
       const validation = await validateAutoQuestionAvailability(
         course_id,
