@@ -424,6 +424,8 @@ exports.emailPrimaryTrainer = async (req, res) => {
   }
 };
 const isOnlineCourse = (course) => course?.type_of_location === "Online";
+const isHybridCourse = (course) =>
+  String(course?.type_of_location || "").trim().toLowerCase() === "hybrid";
 const normalizeWelcomeEmailType = (type) =>
   String(type || "").trim().toLowerCase();
 
@@ -436,7 +438,7 @@ const validateWelcomeEmailType = (course, type) => {
     return "Online courses can only send online welcome letters.";
   }
 
-  if (!isOnlineCourse(course) && type !== "offline") {
+  if (!isOnlineCourse(course) && !isHybridCourse(course) && type !== "offline") {
     return "Offline or manual courses can only send offline welcome letters.";
   }
 
@@ -607,9 +609,9 @@ exports.emailCandidatesBulk = async (req, res) => {
     const course = await ActiveCourseDao.getById(courseId);
     if (!course) return res.status(404).json({ message: "Course not found" });
 
-    if (!isOnlineCourse(course)) {
+    if (!isOnlineCourse(course) && !isHybridCourse(course)) {
       return res.status(400).json({
-        message: "Bulk welcome mail is available for online courses only.",
+        message: "Bulk welcome mail is available for online and hybrid courses only.",
       });
     }
 

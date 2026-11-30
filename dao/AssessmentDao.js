@@ -61,7 +61,12 @@ class AssessmentDao {
     const [countResult] = await pool.execute(countQuery, countParams);
     const total = countResult[0].total;
 
-    let query = `SELECT a.*, c.course_name ${baseQuery} ORDER BY a.created_at DESC`;
+    let query = `
+      SELECT a.*, c.course_name,
+        (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id) AS submission_count
+      ${baseQuery}
+      ORDER BY a.created_at DESC
+    `;
 
     let pageNum = page ? parseInt(page, 10) : null;
     let limitNum = limit ? parseInt(limit, 10) : null;
@@ -85,13 +90,21 @@ class AssessmentDao {
 
   static async getById(id) {
     const query = `
-      SELECT a.*, c.course_name
+      SELECT a.*, c.course_name,
+        (SELECT COUNT(*) FROM assessment_results ar WHERE ar.assessment_id = a.id) AS submission_count
       FROM assessment a
       LEFT JOIN courses c ON a.course_id = c.id
       WHERE a.id = ? AND a.status = 1
     `;
     const [rows] = await pool.execute(query, [id]);
-    return rows[0];
+    if (!rows[0]) return undefined;
+
+    const submissionCount = Number(rows[0].submission_count || 0);
+    return {
+      ...rows[0],
+      submission_count: submissionCount,
+      has_submissions: submissionCount > 0,
+    };
   }
 
   static async update(id, data) {
