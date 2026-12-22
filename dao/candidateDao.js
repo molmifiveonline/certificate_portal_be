@@ -701,6 +701,15 @@ class CandidateDao {
     return { masterId, duplicateIds, allIds };
   }
 
+  // Convert ISO strings / Date objects to MySQL DATE (YYYY-MM-DD); empty -> null
+  static normalizeMergeDate(value) {
+    if (value === null || value === undefined || value === "") return null;
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    const d = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toISOString().slice(0, 10);
+  }
+
   static buildMergeUpdates(fieldValues = {}) {
     const userUpdates = {};
     const profileUpdates = {};
@@ -708,10 +717,14 @@ class CandidateDao {
 
     for (const [field, selection] of Object.entries(fieldValues || {})) {
       if (!MERGEABLE_FIELDS.includes(field)) continue;
-      const selectedValue =
+      let selectedValue =
         selection && Object.prototype.hasOwnProperty.call(selection, "value")
           ? selection.value
           : selection;
+
+      if (["dob", "sign_on_date", "sign_off_date"].includes(field)) {
+        selectedValue = this.normalizeMergeDate(selectedValue);
+      }
 
       if (USER_MERGE_FIELDS.includes(field)) {
         userUpdates[field] = selectedValue;
