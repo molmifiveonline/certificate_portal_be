@@ -277,7 +277,7 @@ class AssessmentDao {
         ar.status as test_status,
         ar.created_at as latest_attempt_date,
         ar.attempt_number AS attempts,
-        3 AS max_attempts
+        5 AS max_attempts
       FROM assessment a
       LEFT JOIN assessment_results ar ON a.id = ar.assessment_id 
         AND ar.candidate_id = ? 
