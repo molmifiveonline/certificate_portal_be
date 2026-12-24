@@ -814,8 +814,12 @@ const getAvailableOthersCandidates = async (courseId) => {
     WHERE r.name = 'candidate' 
       AND u.status = 1
       ${hasMergedIntoColumn ? "AND u.merged_into_user_id IS NULL" : ""}
-      AND u.id NOT IN (
-        SELECT candidate_id FROM courses_enrollment WHERE course_id = ?
+      AND NOT EXISTS (
+        SELECT 1
+        FROM courses_enrollment ce
+        WHERE ce.course_id = ?
+          AND ce.candidate_id = u.id
+          AND (ce.status != 'Deleted' OR ce.status IS NULL)
       )
     ORDER BY u.first_name ASC
   `;

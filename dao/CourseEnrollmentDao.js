@@ -62,28 +62,66 @@ class CourseEnrollmentDao {
     // 3. Insert remaining
 
     const [existing] = await pool.execute(
-      "SELECT candidate_id FROM courses_enrollment WHERE course_id = ?",
+      "SELECT id, candidate_id, status FROM courses_enrollment WHERE course_id = ?",
       [courseId],
     );
-    const existingIds = new Set(existing.map((row) => row.candidate_id));
 
-    const toInsert = candidateIds.filter((id) => !existingIds.has(id));
+    const activeIds = new Set();
+    const deletedRowByCandidate = new Map();
 
-    if (toInsert.length === 0)
+    for (const row of existing) {
+      if (row.status === "Deleted") {
+        if (!deletedRowByCandidate.has(row.candidate_id)) {
+          deletedRowByCandidate.set(row.candidate_id, row.id);
+        }
+      } else {
+        activeIds.add(row.candidate_id);
+      }
+    }
+
+    const uniqueCandidateIds = [...new Set(candidateIds)];
+    const toReactivate = [];
+    const toInsert = [];
+
+    for (const candidateId of uniqueCandidateIds) {
+      if (activeIds.has(candidateId)) continue;
+      if (deletedRowByCandidate.has(candidateId)) {
+        toReactivate.push(deletedRowByCandidate.get(candidateId));
+      } else {
+        toInsert.push(candidateId);
+      }
+    }
+
+    if (toReactivate.length === 0 && toInsert.length === 0)
       return { success: true, message: "All candidates already enrolled" };
 
-    const insertPlaceholders = toInsert
-      .map(() => "(?, ?, ?, ?, 'Active')")
-      .join(", ");
-    const insertValues = [];
-    toInsert.forEach((id) => {
-      insertValues.push(uuidv4(), courseId, id, trainerId);
-    });
+    if (toReactivate.length > 0) {
+      const reactivatePlaceholders = toReactivate.map(() => "?").join(", ");
+      await pool.execute(
+        `UPDATE courses_enrollment
+         SET status = 'Active',
+             delete_remark = NULL,
+             trainer_id = COALESCE(?, trainer_id)
+         WHERE id IN (${reactivatePlaceholders})`,
+        [trainerId ?? null, ...toReactivate],
+      );
+    }
 
-    const query = `INSERT INTO courses_enrollment (id, course_id, candidate_id, trainer_id, status) VALUES ${insertPlaceholders}`;
-    await pool.execute(query, insertValues);
+    if (toInsert.length > 0) {
+      const insertPlaceholders = toInsert
+        .map(() => "(?, ?, ?, ?, 'Active')")
+        .join(", ");
+      const insertValues = [];
+      toInsert.forEach((id) => {
+        insertValues.push(uuidv4(), courseId, id, trainerId ?? null);
+      });
 
-    return { success: true, message: `${toInsert.length} candidates enrolled` };
+      const query = `INSERT INTO courses_enrollment (id, course_id, candidate_id, trainer_id, status) VALUES ${insertPlaceholders}`;
+      await pool.execute(query, insertValues);
+    }
+
+    const totalEnrolled = toReactivate.length + toInsert.length;
+    return { success: true, message: `${totalEnrolled} candidates enrolled` };
   }
 
   static async getEnrolledCandidates(courseId) {
@@ -182,17 +220,7 @@ class CourseEnrollmentDao {
   }
 
   static async getAvailableCandidates(courseId) {
-    const query = `
-        SELECT u.id, u.first_name, u.middle_name, u.last_name, cp.rank, cp.employee_id as empId
-        FROM users u
-        JOIN candidate_profiles cp ON u.id = cp.user_id
-        JOIN roles r ON u.role_id = r.id
-        WHERE r.id = 4  -- Assuming 4 is candidate role id based on context, or use join on name
-        AND u.status = 1
-        AND u.id NOT IN (SELECT candidate_id FROM courses_enrollment WHERE course_id = ?)
-    `;
-    // Note: The previous query used role name which is safer if IDs change, but standardizing.
-    // Reverting to role name join for safety as per previous snippet.
+    const hasMergedIntoColumn = await hasColumn("users", "merged_into_user_id");
     const safeQuery = `
         SELECT u.id, u.first_name, u.middle_name, u.last_name, u.email, u.mobile,
         CONCAT_WS(' ', u.first_name, NULLIF(u.middle_name, ''), u.last_name) as candidate_name,
@@ -211,7 +239,14 @@ class CourseEnrollmentDao {
         JOIN roles r ON u.role_id = r.id
         WHERE r.name = 'candidate'
         AND u.status = 1
-        AND u.id NOT IN (SELECT candidate_id FROM courses_enrollment WHERE course_id = ?)
+        ${hasMergedIntoColumn ? "AND u.merged_into_user_id IS NULL" : ""}
+        AND NOT EXISTS (
+          SELECT 1
+          FROM courses_enrollment ce
+          WHERE ce.course_id = ?
+            AND ce.candidate_id = u.id
+            AND (ce.status != 'Deleted' OR ce.status IS NULL)
+        )
     `;
     const [rows] = await pool.execute(safeQuery, [courseId]);
     return rows;
